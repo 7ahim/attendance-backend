@@ -28,6 +28,15 @@ WORKDIR /app
 ENV NODE_ENV=production \
     PORT=3000
 
+# Security: scanners (Trivy) check everything in the image, including tools we never use.
+# 1) apk upgrade: take the newest patched Alpine packages instead of the ones frozen in the base image.
+# 2) remove npm, npx, corepack and yarn: the app starts with "node" directly, and the copies of
+#    npm's own dependencies that ship inside the node image are a common source of findings.
+RUN apk upgrade --no-cache \
+    && rm -rf /usr/local/lib/node_modules \
+              /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+              /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
+
 # Root owns the files and the app can only read them, so a hacked process cannot change the code.
 COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist

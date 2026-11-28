@@ -10,6 +10,7 @@ import { auditRouter } from './routes/audit.routes';
 import { authRouter } from './routes/auth.routes';
 import { departmentRouter } from './routes/department.routes';
 import { leaveRouter } from './routes/leave.routes';
+import { reportRouter } from './routes/report.routes';
 
 export const app = express();
 
@@ -33,7 +34,7 @@ app.use('/attendance', attendanceRouter);
 app.use('/departments', departmentRouter);
 app.use('/leave', leaveRouter);
 app.use('/audit-log', auditRouter);
-// Feature routers (reports, ...) will be mounted above this line.
+app.use('/reports', reportRouter);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

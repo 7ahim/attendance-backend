@@ -5,6 +5,15 @@ const timeOfDay = z
   .string()
   .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'must be HH:MM (24h)');
 
+const timeZone = z.string().refine((value) => {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+}, 'must be a valid IANA time zone, e.g. Asia/Kolkata');
+
 const corsOrigins = z
   .string()
   .min(1, 'is required')
@@ -39,6 +48,7 @@ const envSchema = z
     JWT_EXPIRES_IN_HOURS: z.coerce.number().int().min(1).max(24).default(8),
     CORS_ORIGIN: corsOrigins,
     COOKIE_SAMESITE: z.enum(['lax', 'strict', 'none']).default('lax'),
+    OFFICE_TIMEZONE: timeZone.default('UTC'),
     SHIFT_START: timeOfDay.default('09:00'),
     SHIFT_END: timeOfDay.default('17:00'),
     GRACE_MINUTES: z.coerce.number().int().min(0).max(120).default(10),

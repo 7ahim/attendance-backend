@@ -38,6 +38,7 @@ const envSchema = z
     JWT_SECRET: z.string().min(32, 'must be at least 32 characters'),
     JWT_EXPIRES_IN_HOURS: z.coerce.number().int().min(1).max(24).default(8),
     CORS_ORIGIN: corsOrigins,
+    COOKIE_SAMESITE: z.enum(['lax', 'strict', 'none']).default('lax'),
     SHIFT_START: timeOfDay.default('09:00'),
     SHIFT_END: timeOfDay.default('17:00'),
     GRACE_MINUTES: z.coerce.number().int().min(0).max(120).default(10),
@@ -48,6 +49,14 @@ const envSchema = z
         code: z.ZodIssueCode.custom,
         path: ['SHIFT_END'],
         message: 'must be later than SHIFT_START',
+      });
+    }
+    // SameSite=None is only accepted by browsers together with Secure, which we set only in production.
+    if (value.COOKIE_SAMESITE === 'none' && value.NODE_ENV !== 'production') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['COOKIE_SAMESITE'],
+        message: '"none" is only allowed in production (needs Secure cookies over HTTPS)',
       });
     }
     if (value.NODE_ENV === 'production' && value.JWT_SECRET.startsWith('change-me')) {

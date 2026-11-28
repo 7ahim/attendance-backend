@@ -4,6 +4,8 @@ import express from 'express';
 import helmet from 'helmet';
 import { env } from './config/env';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
+import { originCheck } from './middleware/originCheck';
+import { authRouter } from './routes/auth.routes';
 
 export const app = express();
 
@@ -14,6 +16,7 @@ if (env.NODE_ENV === 'production') {
 
 app.use(helmet());
 app.use(cors({ origin: env.CORS_ORIGIN, credentials: true }));
+app.use(originCheck);
 app.use(express.json({ limit: '10kb' }));
 app.use(cookieParser());
 
@@ -21,6 +24,8 @@ app.get('/health', (_req, res) => {
   res.status(200).json({ status: 'ok' });
 });
 
-// Feature routers (auth, attendance, ...) will be mounted above this line.
+app.use('/auth', authRouter);
+// Feature routers (attendance, ...) will be mounted above this line.
+
 app.use(notFoundHandler);
 app.use(errorHandler);

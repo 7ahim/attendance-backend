@@ -55,3 +55,32 @@ export function assertCanAccessUser(
     throw new HttpError(403, 'Forbidden');
   }
 }
+
+export interface LeaveRequester {
+  id: string;
+  role: Role;
+  departmentId: string | null;
+}
+
+// Who may approve or reject a leave request:
+// - nobody may review their own request
+// - admin: anyone else's
+// - manager: only employees of their own department (not other managers, not other departments)
+export function canReviewLeave(reviewer: AuthUser, requester: LeaveRequester): boolean {
+  if (reviewer.id === requester.id) return false;
+  if (reviewer.role === 'admin') return true;
+  if (reviewer.role === 'manager') {
+    return (
+      requester.role === 'employee' &&
+      reviewer.departmentId !== null &&
+      reviewer.departmentId === requester.departmentId
+    );
+  }
+  return false;
+}
+
+export function assertCanReviewLeave(reviewer: AuthUser, requester: LeaveRequester): void {
+  if (!canReviewLeave(reviewer, requester)) {
+    throw new HttpError(403, 'Forbidden');
+  }
+}

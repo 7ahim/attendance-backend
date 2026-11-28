@@ -1,0 +1,64 @@
+# Local use only: API + PostgreSQL.
+#   1. cp .env.example .env   (then set POSTGRES_PASSWORD and JWT_SECRET)
+#   2. docker compose up --build
+# Compose reads the variables below from your .env file. Nothing secret is stored here.
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-attendance}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-attendance}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    # Published on this computer only (127.0.0.1), so `npm run db:seed` can reach it.
+    # Host port 5433 (not 5432) so it does not clash with a Postgres installed on your computer.
+    ports:
+      - "127.0.0.1:${DB_HOST_PORT:-5433}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Runs the SQL migrations once, then exits. The API starts only after it succeeded.
+  migrate:
+    build: .
+    command: ["node", "dist/db/migrate.js"]
+    environment:
+      # Same mode as the api, because the app validates its settings (including JWT_SECRET) on start.
+      NODE_ENV: ${NODE_ENV:-development}
+      DATABASE_URL: postgres://${POSTGRES_USER:-attendance}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-attendance}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3001}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build: .
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      # The image defaults to production (Secure cookies need HTTPS), so for plain
+      # http://localhost we run in development mode here.
+      NODE_ENV: ${NODE_ENV:-development}
+      PORT: 3000
+      DATABASE_URL: postgres://${POSTGRES_USER:-attendance}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-attendance}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      JWT_EXPIRES_IN_HOURS: ${JWT_EXPIRES_IN_HOURS:-8}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3001}
+      COOKIE_SAMESITE: ${COOKIE_SAMESITE:-lax}
+      OFFICE_TIMEZONE: ${OFFICE_TIMEZONE:-Asia/Kolkata}
+      SHIFT_START: ${SHIFT_START:-09:00}
+      SHIFT_END: ${SHIFT_END:-17:00}
+      GRACE_MINUTES: ${GRACE_MINUTES:-10}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+volumes:
+  db-data:

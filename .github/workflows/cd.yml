@@ -1,0 +1,139 @@
+name: CD
+
+# Runs only after the CI workflow has finished on main. If CI fails, nothing is deployed.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+# Least privilege: jobs can only read the repo unless they ask for more below.
+permissions:
+  contents: read
+
+# One deploy at a time, and never cancel a deploy that is already running.
+concurrency:
+  group: cd-production
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build and push image to GHCR
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Only a successful CI run that was started by a push to main of THIS repository.
+    # (CI also runs on pull requests, and those runs must never deploy.)
+    if: >-
+      github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.event == 'push'
+      && github.event.workflow_run.head_branch == 'main'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+    permissions:
+      contents: read
+      packages: write # only this job may publish packages
+    env:
+      COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      # Build exactly the commit that CI tested, not whatever main is at this moment.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+
+      - name: Set image name (GHCR needs lowercase)
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
+      - name: Build image
+        run: |
+          docker build \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${COMMIT_SHA}" \
+            --tag "${IMAGE}:${COMMIT_SHA}" \
+            --tag "${IMAGE}:latest" \
+            .
+
+      # The image is built again here, so it is not byte-for-byte the one CI scanned.
+      # Scan this one too: only a scanned image ever gets pushed.
+      - name: Trivy scan (fails on HIGH or CRITICAL)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}:${{ github.event.workflow_run.head_sha }}
+          format: table
+          severity: HIGH,CRITICAL
+          vuln-type: os,library
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Log in to GHCR
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Push image (commit SHA tag and latest)
+        run: |
+          docker push "${IMAGE}:${COMMIT_SHA}"
+          docker push "${IMAGE}:latest"
+
+      - name: Log out of GHCR
+        if: always()
+        run: docker logout ghcr.io
+
+  deploy:
+    name: Deploy to Render and check health
+    # If "publish" is skipped or fails, this job does not run.
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read # no packages: write here; this job never touches the registry
+    env:
+      COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}
+      RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+      API_BASE_URL: ${{ vars.API_BASE_URL }}
+    steps:
+      - name: Check that the required settings exist
+        run: |
+          if [ -z "$RENDER_DEPLOY_HOOK_URL" ]; then
+            echo "::error::Secret RENDER_DEPLOY_HOOK_URL is not set (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+          if [ -z "$API_BASE_URL" ]; then
+            echo "::error::Variable API_BASE_URL is not set (Settings > Secrets and variables > Actions > Variables)."
+            exit 1
+          fi
+          case "$RENDER_DEPLOY_HOOK_URL" in
+            *\?*) ;;
+            *) echo "::error::RENDER_DEPLOY_HOOK_URL should be the full deploy hook URL, including ?key=..."; exit 1 ;;
+          esac
+
+      # Render does not redeploy an image-backed service by itself. The deploy hook tells it to,
+      # and imgURL pins the deploy to this exact commit's image instead of the moving "latest".
+      - name: Trigger Render deploy
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:${COMMIT_SHA}"
+          # URL-encode the only two special characters in an image name: "/" and ":"
+          encoded="${image//\//%2F}"
+          encoded="${encoded//:/%3A}"
+          # The URL is a secret: never print it, and discard the response body.
+          curl --fail --silent --show-error --max-time 30 --output /dev/null \
+            --request POST "${RENDER_DEPLOY_HOOK_URL}&imgURL=${encoded}"
+          echo "Deploy requested for ${image}"
+
+      # Render needs a few minutes to pull and start the new image. Wait, then try /health
+      # every 10 seconds for up to 5 minutes. The job fails if it never answers with HTTP 200.
+      - name: Post-deploy health check
+        run: |
+          url="${API_BASE_URL%/}/health"
+          echo "Waiting for ${url}"
+          sleep 45
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --show-error --max-time 10 "$url"; then
+              echo
+              echo "Health check passed on attempt ${attempt}"
+              exit 0
+            fi
+            echo "Attempt ${attempt}/30 failed, retrying in 10 seconds"
+            sleep 10
+          done
+          echo "::error::${url} did not become healthy within about 5 minutes"
+          exit 1

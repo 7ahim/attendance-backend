@@ -6,6 +6,10 @@ import { env } from './config/env';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
 import { originCheck } from './middleware/originCheck';
 import { authRouter } from './routes/auth.routes';
+import { attendanceRouter } from './routes/attendance.routes';
+// import { auditRouter } from './routes/audit.routes';
+// import { departmentRouter } from './routes/department.routes';
+// import { leaveRouter } from './routes/leave.routes';
 
 export const app = express();
 
@@ -25,7 +29,11 @@ app.get('/health', (_req, res) => {
 });
 
 app.use('/auth', authRouter);
-// Feature routers (attendance, ...) will be mounted above this line.
+app.use('/attendance', attendanceRouter);
+// app.use('/departments', departmentRouter);
+// app.use('/leave', leaveRouter);
+// app.use('/audit-log', auditRouter);
+// Feature routers (reports, ...) will be mounted above this line.
 
 app.use(notFoundHandler);
 app.use(errorHandler);

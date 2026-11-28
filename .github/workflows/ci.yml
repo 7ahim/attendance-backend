@@ -148,8 +148,18 @@ jobs:
             -e JWT_SECRET="$(openssl rand -hex 32)" \
             -e CORS_ORIGIN=http://localhost:3001 \
             attendance-backend:ci
-          curl --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 2 \
-            http://localhost:3000/health
+          # Docker opens port 3000 before Node is listening, so the first tries can be reset.
+          # Try again every 2 seconds for up to 40 seconds instead of relying on curl's retry rules.
+          for attempt in $(seq 1 20); do
+            if curl --fail --silent --show-error http://localhost:3000/health; then
+              echo
+              echo "health check passed on attempt $attempt"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "health check did not pass in time"
+          exit 1
 
       - name: Show container logs if the smoke test failed
         if: failure()

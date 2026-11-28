@@ -57,3 +57,31 @@ export async function createUser(user: NewUser): Promise<string> {
 export async function closePool(): Promise<void> {
   await pool.end();
 }
+
+export interface NewAttendance {
+  userId: string;
+  workDate: string; // YYYY-MM-DD
+  checkInAt: string; // ISO timestamp
+  checkOutAt?: string | null;
+  isLate?: boolean;
+  leftEarly?: boolean;
+  workedMinutes?: number | null;
+}
+
+// Creates a fixture row directly in the database (bypasses the API and the clock).
+export async function insertAttendance(row: NewAttendance): Promise<void> {
+  await pool.query(
+    `INSERT INTO attendance
+       (user_id, work_date, check_in_at, check_out_at, is_late, left_early, worked_minutes)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    [
+      row.userId,
+      row.workDate,
+      row.checkInAt,
+      row.checkOutAt ?? null,
+      row.isLate ?? false,
+      row.leftEarly ?? false,
+      row.workedMinutes ?? null,
+    ],
+  );
+}

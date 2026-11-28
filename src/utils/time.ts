@@ -32,3 +32,9 @@ export function localParts(date: Date, timeZone: string): { date: string; minute
     minutes: Number(get('hour')) * 60 + Number(get('minute')),
   };
 }
+
+// Number of calendar days from start to end, counting both ends (same day = 1).
+export function daysInclusive(startDate: string, endDate: string): number {
+  const ms = Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${startDate}T00:00:00Z`);
+  return Math.round(ms / 86_400_000) + 1;
+}

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { shiftConfig } from '../config/shift';
 import { env } from '../config/env';
+import { shiftConfig } from '../config/shift';
 import { pool } from '../db/pool';
 import { authenticate } from '../middleware/auth';
 import { assertCanAccessDepartment, getUser, requireRole } from '../middleware/rbac';
@@ -9,7 +9,9 @@ import { asyncHandler } from '../utils/asyncHandler';
 import { isEarlyLeave, isLateCheckIn } from '../utils/attendanceRules';
 import { clock } from '../utils/clock';
 import { HttpError } from '../utils/httpError';
-import { isRealDate, localParts } from '../utils/time';
+import { createFilter } from '../utils/sqlFilter';
+import { localParts } from '../utils/time';
+import { dateString, emptyBody, fromBeforeTo, pagination } from '../utils/validation';
 
 export const attendanceRouter = Router();
 
@@ -18,22 +20,10 @@ attendanceRouter.use(authenticate);
 
 // ---------- validation ----------
 
-const emptyBody = z.object({}).strict();
-
-const dateString = z.string().refine(isRealDate, 'must be a valid date in YYYY-MM-DD format');
-
 const dateRange = {
   from: dateString.optional(),
   to: dateString.optional(),
 };
-
-const pagination = {
-  page: z.coerce.number().int().min(1).max(10000).default(1),
-  limit: z.coerce.number().int().min(1).max(100).default(50),
-};
-
-const fromBeforeTo = (value: { from?: string; to?: string }): boolean =>
-  !value.from || !value.to || value.from <= value.to;
 
 const myHistoryQuery = z
   .object({ ...dateRange, ...pagination })
@@ -52,15 +42,18 @@ const listQuery = z
 
 // ---------- database helpers ----------
 
+type AttendanceStatus = 'present' | 'on_leave';
+
 interface AttendanceRow {
-  id: string;
+  id: string | null; // null for "on_leave" days: there is no attendance record
   user_id: string;
   work_date: string; // DATE is parsed as a plain string in src/db/pool.ts
-  check_in_at: Date;
+  check_in_at: Date | null;
   check_out_at: Date | null;
   is_late: boolean;
   left_early: boolean;
   worked_minutes: number | null;
+  status?: AttendanceStatus; // only present on rows from the list queries
 }
 
 interface AttendanceListRow extends AttendanceRow {
@@ -77,6 +70,7 @@ function toDto(row: AttendanceRow) {
     id: row.id,
     userId: row.user_id,
     workDate: row.work_date,
+    status: row.status ?? 'present',
     checkInAt: row.check_in_at,
     checkOutAt: row.check_out_at,
     isLate: row.is_late,
@@ -94,34 +88,40 @@ function toListDto(row: AttendanceListRow) {
   };
 }
 
-// Builds a WHERE clause with numbered placeholders ($1, $2, ...).
-// Values are never put into the SQL text, so user input cannot change the query.
-function createFilter() {
-  const conditions: string[] = [];
-  const params: unknown[] = [];
-  return {
-    params,
-    add(sqlWithQuestionMark: string, value: unknown): void {
-      params.push(value);
-      conditions.push(sqlWithQuestionMark.replace('?', `$${params.length}`));
-    },
-    where(): string {
-      return conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-    },
-  };
-}
+// One row per attendance record, plus one "on_leave" row per day of every APPROVED leave
+// request on which the person has no attendance record. Pending and rejected leave never show.
+const RECORDS_CTE = `
+  WITH records AS (
+    SELECT id, user_id, work_date, check_in_at, check_out_at, is_late, left_early,
+           worked_minutes, 'present'::text AS status
+    FROM attendance
+    UNION ALL
+    SELECT NULL::uuid, lr.user_id, gs::date, NULL::timestamptz, NULL::timestamptz,
+           FALSE, FALSE, NULL::int, 'on_leave'::text
+    FROM leave_requests lr
+    CROSS JOIN LATERAL generate_series(
+      lr.start_date::timestamp, lr.end_date::timestamp, interval '1 day'
+    ) AS gs
+    WHERE lr.status = 'approved'
+      AND NOT EXISTS (
+        SELECT 1 FROM attendance a2
+        WHERE a2.user_id = lr.user_id AND a2.work_date = gs::date
+      )
+  )`;
 
 const LIST_SELECT = `
-  SELECT a.id, a.user_id, a.work_date, a.check_in_at, a.check_out_at, a.is_late,
+  ${RECORDS_CTE}
+  SELECT a.id, a.user_id, a.work_date, a.status, a.check_in_at, a.check_out_at, a.is_late,
          a.left_early, a.worked_minutes,
          u.name AS user_name, u.department_id, d.name AS department_name
-  FROM attendance a
+  FROM records a
   JOIN users u ON u.id = a.user_id
   LEFT JOIN departments d ON d.id = u.department_id`;
 
 const COUNT_SELECT = `
+  ${RECORDS_CTE}
   SELECT count(*)::int AS total
-  FROM attendance a
+  FROM records a
   JOIN users u ON u.id = a.user_id`;
 
 async function runPagedQuery(
@@ -137,7 +137,7 @@ async function runPagedQuery(
   const n = filterParams.length;
   const { rows } = await pool.query<AttendanceListRow>(
     `${LIST_SELECT} ${where}
-     ORDER BY a.work_date DESC, u.name ASC, a.id ASC
+     ORDER BY a.work_date DESC, u.name ASC, a.user_id ASC
      LIMIT $${n + 1} OFFSET $${n + 2}`,
     [...filterParams, limit, (page - 1) * limit],
   );

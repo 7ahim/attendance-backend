@@ -11,6 +11,7 @@ import { authRouter } from './routes/auth.routes';
 import { departmentRouter } from './routes/department.routes';
 import { leaveRouter } from './routes/leave.routes';
 import { reportRouter } from './routes/report.routes';
+import { userRouter } from './routes/user.routes';
 
 export const app = express();
 
@@ -35,6 +36,7 @@ app.use('/departments', departmentRouter);
 app.use('/leave', leaveRouter);
 app.use('/audit-log', auditRouter);
 app.use('/reports', reportRouter);
+app.use('/users', userRouter);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

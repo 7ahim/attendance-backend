@@ -182,3 +182,76 @@ describe('DELETE /users/:id', () => {
     expect((await del(`/users/${ids.admin2}`, 'admin')).status).toBe(204);
   });
 });
+
+describe('a department always keeps at least one manager', () => {
+  const isActive = async (id: string) =>
+    (await pool.query<{ is_active: boolean }>('SELECT is_active FROM users WHERE id = $1', [id])).rows[0]
+      .is_active;
+
+  async function addManager(email: string, departmentId: string): Promise<string> {
+    const res = await post('/users', 'admin').send({
+      name: email,
+      email,
+      password: 'a-long-enough-password',
+      role: 'manager',
+      departmentId,
+    });
+    expect(res.status).toBe(201);
+    return res.body.user.id;
+  }
+
+  it('refuses to delete the only manager of a department, and changes nothing', async () => {
+    ids.sales = await createDepartment('Sales');
+    ids.soloMgr = await addManager('solo@example.com', ids.sales);
+
+    const res = await del(`/users/${ids.soloMgr}`, 'admin');
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/last manager/i);
+    expect(await isActive(ids.soloMgr)).toBe(true);
+
+    const audit = await pool.query('SELECT 1 FROM audit_log WHERE entity_id = $1 AND action = $2', [
+      ids.soloMgr,
+      'user.deleted',
+    ]);
+    expect(audit.rows).toHaveLength(0);
+  });
+
+  it('allows it once the department has another active manager, then protects the new last one', async () => {
+    ids.secondMgr = await addManager('second@example.com', ids.sales);
+
+    expect((await del(`/users/${ids.soloMgr}`, 'admin')).status).toBe(204);
+    expect((await del(`/users/${ids.secondMgr}`, 'admin')).status).toBe(409);
+    expect(await isActive(ids.secondMgr)).toBe(true);
+  });
+
+  it("another department's manager does not count", async () => {
+    // ids.mgr / created managers are in Engineering; secondMgr is the only one in Sales.
+    expect((await del(`/users/${ids.secondMgr}`, 'admin')).status).toBe(409);
+  });
+
+  it('two admins deleting the last two managers at once: exactly one succeeds', async () => {
+    ids.ops = await createDepartment('Ops');
+    const a = await addManager('ops-a@example.com', ids.ops);
+    const b = await addManager('ops-b@example.com', ids.ops);
+
+    const responses = await Promise.all([del(`/users/${a}`, 'admin'), del(`/users/${b}`, 'admin')]);
+    expect(responses.map((r) => r.status).sort()).toEqual([204, 409]);
+
+    const { rows } = await pool.query<{ n: number }>(
+      "SELECT count(*)::int AS n FROM users WHERE department_id = $1 AND role = 'manager' AND is_active",
+      [ids.ops],
+    );
+    expect(rows[0].n).toBe(1);
+  });
+
+  it('deleting an employee is not affected', async () => {
+    const emp = await post('/users', 'admin').send({
+      name: 'Temp',
+      email: 'temp@example.com',
+      password: 'a-long-enough-password',
+      role: 'employee',
+      departmentId: ids.sales,
+    });
+    expect((await del(`/users/${emp.body.user.id}`, 'admin')).status).toBe(204);
+  });
+});

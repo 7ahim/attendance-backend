@@ -137,12 +137,32 @@ userRouter.delete(
     if (id === admin.id) throw new HttpError(400, 'You cannot delete your own account');
 
     await withTransaction(async (client) => {
-      const found = await client.query<{ email: string; role: Role; is_active: boolean }>(
-        'SELECT email, role, is_active FROM users WHERE id = $1 FOR UPDATE',
-        [id],
-      );
+      const found = await client.query<{
+        email: string;
+        role: Role;
+        is_active: boolean;
+        department_id: string | null;
+      }>('SELECT email, role, is_active, department_id FROM users WHERE id = $1 FOR UPDATE', [id]);
       const target = found.rows[0];
       if (!target || !target.is_active) throw new HttpError(404, 'User not found');
+
+      // Every department must keep at least one active manager (they approve its leave requests).
+      // The department's managers are locked first, so two admins deleting the last two managers
+      // at the same moment cannot both succeed.
+      if (target.role === 'manager' && target.department_id !== null) {
+        const managers = await client.query<{ id: string }>(
+          `SELECT id FROM users
+           WHERE department_id = $1 AND role = 'manager' AND is_active
+           FOR UPDATE`,
+          [target.department_id],
+        );
+        if (managers.rows.every((m) => m.id === id)) {
+          throw new HttpError(
+            409,
+            'This is the last manager of the department. Add another manager before deleting this one.',
+          );
+        }
+      }
 
       await client.query('UPDATE users SET is_active = FALSE WHERE id = $1', [id]);
       await recordAudit(client, {

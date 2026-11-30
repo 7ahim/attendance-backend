@@ -77,6 +77,13 @@ describe('POST /leave (apply)', () => {
     expect((await request(app).post('/leave').send({})).status).toBe(401);
   });
 
+  it('an admin cannot apply for leave', async () => {
+    const res = await applyForLeave('admin', '2026-03-10', '2026-03-12');
+    expect(res.status).toBe(403);
+    const { rows } = await pool.query('SELECT 1 FROM leave_requests WHERE user_id = $1', [ids.admin]);
+    expect(rows).toHaveLength(0);
+  });
+
   it('creates a pending request owned by the logged-in user', async () => {
     const res = await applyForLeave('empA', '2026-03-10', '2026-03-12');
     expect(res.status).toBe(201);
@@ -179,6 +186,15 @@ describe('approve / reject: who is blocked', () => {
     expect(await leaveStatus(leaveIds.m2)).toBe('pending');
   });
 
+  it("an admin cannot approve or reject an employee's request (that is the manager's job)", async () => {
+    const approve = await post(`/leave/${leaveIds.a1}/approve`, 'admin');
+    const reject = await post(`/leave/${leaveIds.a1}/reject`, 'admin');
+    expect(approve.status).toBe(403);
+    expect(reject.status).toBe(403);
+    expect(await leaveStatus(leaveIds.a1)).toBe('pending');
+    expect(await auditCountFor(leaveIds.a1)).toBe(0);
+  });
+
   it('returns 404 for an unknown request and 400 for a bad id', async () => {
     const unknown = '11111111-1111-4111-8111-111111111111';
     expect((await post(`/leave/${unknown}/approve`, 'admin')).status).toBe(404);
@@ -213,13 +229,13 @@ describe('approve / reject: allowed paths', () => {
 
   it('a decided request cannot be decided again', async () => {
     expect((await post(`/leave/${leaveIds.a1}/approve`, 'mgrEng')).status).toBe(409);
-    expect((await post(`/leave/${leaveIds.a1}/reject`, 'admin')).status).toBe(409);
+    expect((await post(`/leave/${leaveIds.a1}/reject`, 'mgrEng')).status).toBe(409);
     expect(await leaveStatus(leaveIds.a1)).toBe('approved');
     expect(await auditCountFor(leaveIds.a1)).toBe(1);
   });
 
-  it('an admin can reject, and a rejected request frees the dates', async () => {
-    const res = await post(`/leave/${leaveIds.b1}/reject`, 'admin');
+  it('a manager can reject, and a rejected request frees the dates', async () => {
+    const res = await post(`/leave/${leaveIds.b1}/reject`, 'mgrEng');
     expect(res.status).toBe(200);
     expect(res.body.leaveRequest.status).toBe('rejected');
 
@@ -274,12 +290,13 @@ describe('who can see which requests', () => {
     expect((await get('/leave', 'empA')).status).toBe(403);
   });
 
-  it('GET /leave: a manager only sees their own department', async () => {
+  it("GET /leave: a manager only sees their own department's employees", async () => {
     const res = await get('/leave', 'mgrEng');
     expect(res.status).toBe(200);
     const owners = new Set(res.body.data.map((r: { userId: string }) => r.userId));
     expect(owners.has(ids.empE)).toBe(false);
-    expect(owners).toEqual(new Set([ids.empA, ids.empB, ids.mgrEng, ids.mgrEng2]));
+    // Managers (even in the same department) are not in a manager's list: an admin reviews those.
+    expect(owners).toEqual(new Set([ids.empA, ids.empB]));
 
     const sales = await get('/leave', 'mgrSales');
     expect(sales.body.total).toBe(1);
@@ -296,12 +313,17 @@ describe('who can see which requests', () => {
     expect(res.body.total).toBe(0);
   });
 
-  it('GET /leave: an admin sees everything and can filter by status', async () => {
+  it("GET /leave: an admin sees only managers' requests and can filter by status", async () => {
     const all = await get('/leave', 'admin');
-    expect(all.body.total).toBe(7);
+    expect(all.body.total).toBe(2);
+    const owners = new Set(all.body.data.map((r: { userId: string }) => r.userId));
+    expect(owners).toEqual(new Set([ids.mgrEng, ids.mgrEng2]));
+
+    // Both manager requests were decided above, so none are pending any more.
     const pending = await get('/leave?status=pending', 'admin');
-    const statuses = new Set(pending.body.data.map((r: { status: string }) => r.status));
-    expect(statuses).toEqual(new Set(['pending']));
+    expect(pending.body.total).toBe(0);
+    const approved = await get('/leave?status=approved', 'admin');
+    expect(approved.body.data.some((r: { userId: string }) => r.userId === ids.mgrEng)).toBe(true);
   });
 
   it.each([

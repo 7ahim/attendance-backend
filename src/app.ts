@@ -5,6 +5,7 @@ import helmet from 'helmet';
 import { env } from './config/env';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
 import { originCheck } from './middleware/originCheck';
+import { createApiLimiter } from './middleware/rateLimit';
 import { attendanceRouter } from './routes/attendance.routes';
 import { auditRouter } from './routes/audit.routes';
 import { authRouter } from './routes/auth.routes';
@@ -22,6 +23,7 @@ if (env.NODE_ENV === 'production') {
 
 app.use(helmet());
 app.use(cors({ origin: env.CORS_ORIGIN, credentials: true }));
+app.use(createApiLimiter());
 app.use(originCheck);
 app.use(express.json({ limit: '10kb' }));
 app.use(cookieParser());

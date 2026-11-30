@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { pool } from '../db/pool';
 import { withTransaction } from '../db/transaction';
 import { authenticate } from '../middleware/auth';
+import { createAdminWriteLimiter, createApiLimiter } from '../middleware/rateLimit';
 import { getUser, requireRole } from '../middleware/rbac';
 import { recordAudit } from '../services/audit';
 import { ROLES, Role } from '../types/auth';
@@ -14,7 +15,10 @@ import { idParams, pagination } from '../utils/validation';
 
 // Account management is for admins only.
 export const userRouter = Router();
-userRouter.use(authenticate, requireRole('admin'));
+
+// Rate limit first (so even logged-out floods are counted), then login, then the admin check.
+const writeLimiter = createAdminWriteLimiter();
+userRouter.use(createApiLimiter(), authenticate, requireRole('admin'));
 
 const createBody = z
   .object({
@@ -93,6 +97,7 @@ userRouter.get(
 
 userRouter.post(
   '/',
+  writeLimiter,
   asyncHandler(async (req, res) => {
     const body = createBody.parse(req.body);
     const admin = getUser(req);
@@ -129,6 +134,7 @@ userRouter.post(
 // attendance and leave history stay, so reports and the audit log remain correct.
 userRouter.delete(
   '/:id',
+  writeLimiter,
   asyncHandler(async (req, res) => {
     const { id } = idParams.parse(req.params);
     const admin = getUser(req);

@@ -144,10 +144,20 @@ describe('origin check (CSRF defence)', () => {
     expect(res.body).toEqual({ error: 'Origin not allowed' });
   });
 
-  it('allows state-changing requests from the configured frontend', async () => {
+  it('blocks a browser request from the configured frontend that lacks the CSRF header', async () => {
     const res = await request(app)
       .post('/auth/login')
       .set('Origin', ALLOWED_ORIGIN)
+      .send({ email: 'emp@example.com', password: PASSWORD });
+    expect(res.status).toBe(403);
+    expect(res.body).toEqual({ error: 'Missing CSRF header' });
+  });
+
+  it('allows state-changing requests from the configured frontend with the CSRF header', async () => {
+    const res = await request(app)
+      .post('/auth/login')
+      .set('Origin', ALLOWED_ORIGIN)
+      .set('X-Requested-With', 'XMLHttpRequest')
       .send({ email: 'emp@example.com', password: PASSWORD });
     expect(res.status).toBe(200);
   });

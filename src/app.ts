@@ -3,6 +3,7 @@ import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
 import { env } from './config/env';
+import { csrfProtection } from './middleware/csrfProtection';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
 import { originCheck } from './middleware/originCheck';
 import { createApiLimiter } from './middleware/rateLimit';
@@ -27,6 +28,7 @@ app.use(createApiLimiter());
 app.use(originCheck);
 app.use(express.json({ limit: '10kb' }));
 app.use(cookieParser());
+app.use(csrfProtection);
 
 app.get('/health', (_req, res) => {
   res.status(200).json({ status: 'ok' });

@@ -64,11 +64,11 @@ export interface LeaveRequester {
 
 // Who may approve or reject a leave request:
 // - nobody may review their own request
-// - admin: anyone else's
+// - admin: only managers' requests (admins do not request leave, and employees answer to their manager)
 // - manager: only employees of their own department (not other managers, not other departments)
 export function canReviewLeave(reviewer: AuthUser, requester: LeaveRequester): boolean {
   if (reviewer.id === requester.id) return false;
-  if (reviewer.role === 'admin') return true;
+  if (reviewer.role === 'admin') return requester.role === 'manager';
   if (reviewer.role === 'manager') {
     return (
       requester.role === 'employee' &&

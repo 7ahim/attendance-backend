@@ -136,9 +136,10 @@ async function runPagedQuery(filter: ReturnType<typeof createFilter>, page: numb
 
 // ---------- routes ----------
 
-// Apply for leave. The requester is always the logged-in user.
+// Apply for leave. The requester is always the logged-in user. Admins do not request leave.
 leaveRouter.post(
   '/',
+  requireRole('manager', 'employee'),
   asyncHandler(async (req, res) => {
     const body = createBody.parse(req.body);
     const user = getUser(req);
@@ -185,7 +186,8 @@ leaveRouter.get(
   }),
 );
 
-// Admin: all requests. Manager: only requests from their own department (forced server-side).
+// Admin: managers' requests only. Manager: only employees of their own department.
+// Both are forced server-side, so each reviewer only sees the requests they can act on.
 leaveRouter.get(
   '/',
   requireRole('admin', 'manager'),
@@ -199,8 +201,10 @@ leaveRouter.get(
       if (user.departmentId === null) throw new HttpError(403, 'Forbidden');
       if (query.departmentId) assertCanAccessDepartment(user, query.departmentId);
       filter.add('u.department_id = ?', user.departmentId);
-    } else if (query.departmentId) {
-      filter.add('u.department_id = ?', query.departmentId);
+      filter.add('u.role = ?', 'employee');
+    } else {
+      filter.add('u.role = ?', 'manager');
+      if (query.departmentId) filter.add('u.department_id = ?', query.departmentId);
     }
 
     if (query.userId) filter.add('lr.user_id = ?', query.userId);

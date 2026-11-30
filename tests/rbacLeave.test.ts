@@ -16,9 +16,13 @@ describe('canReviewLeave', () => {
     expect(canReviewLeave(mgrEng, { id: 'mgrEng', role: 'manager', departmentId: 'eng' })).toBe(false);
   });
 
-  it('an admin can review anyone else', () => {
-    expect(canReviewLeave(admin, { id: 'x', role: 'employee', departmentId: 'sales' })).toBe(true);
+  it("an admin can review managers' requests, in any department", () => {
     expect(canReviewLeave(admin, { id: 'm', role: 'manager', departmentId: 'eng' })).toBe(true);
+    expect(canReviewLeave(admin, { id: 'm2', role: 'manager', departmentId: 'sales' })).toBe(true);
+  });
+
+  it("an admin cannot review an employee's request (that is the manager's job)", () => {
+    expect(canReviewLeave(admin, { id: 'x', role: 'employee', departmentId: 'sales' })).toBe(false);
   });
 
   it('a manager can review employees of their own department', () => {

@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # ---------- Stage 1: build the TypeScript ----------
-FROM node:22-alpine AS build
+FROM node:25-alpine AS build
 WORKDIR /app
 
 # Copy only the dependency files first, so Docker re-uses this layer
@@ -16,13 +16,13 @@ COPY src ./src
 RUN npm run build
 
 # ---------- Stage 2: production dependencies only ----------
-FROM node:22-alpine AS prod-deps
+FROM node:25-alpine AS prod-deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN apk add --no-cache python3 make g++ && npm ci --omit=dev && npm cache clean --force
 
 # ---------- Stage 3: the image that actually runs ----------
-FROM node:22-alpine AS runtime
+FROM node:25-alpine AS runtime
 WORKDIR /app
 
 ENV NODE_ENV=production \
